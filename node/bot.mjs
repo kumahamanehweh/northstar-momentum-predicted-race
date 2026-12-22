@@ -112,9 +112,32 @@ async function api(path, options = {}) {
   return body;
 }
 
+const KRAKEN_PAIRS = { "BTC-USD": "XBTUSD", "ETH-USD": "ETHUSD", "SOL-USD": "SOLUSD" };
+
 async function fetchCandles(symbol) {
+  // predicted.gg marks/fills crypto spot on Kraken (position.venue), and the
+  // Coinbase-Kraken basis (~0.26% observed live) is wider than our stop, so
+  // signals must read Kraken first; Coinbase is only a fallback.
+  const pair = KRAKEN_PAIRS[symbol];
+  if (pair) {
+    try {
+      const url = `https://api.kraken.com/0/public/OHLC?pair=${pair}&interval=5`;
+      const res = await fetch(url, { headers: { "User-Agent": "northstar-momentum/1.0", Connection: "close" } });
+      if (!res.ok) throw new Error(`kraken ${symbol} HTTP ${res.status}`);
+      const body = await res.json();
+      if (body.error?.length) throw new Error(`kraken ${symbol}: ${body.error.join(",")}`);
+      const key = Object.keys(body.result).find((k) => k !== "last");
+      // Kraken rows ascending [time, open, high, low, close, vwap, volume, count], strings.
+      return body.result[key].map((r) => ({
+        time: r[0], open: Number(r[1]), high: Number(r[2]), low: Number(r[3]),
+        close: Number(r[4]), volume: Number(r[6]),
+      }));
+    } catch (err) {
+      console.error(`${nowIso()} kraken feed failed for ${symbol} (${err.message}); coinbase fallback`);
+    }
+  }
   const url = `${COINBASE}/products/${symbol}/candles?granularity=300`;
-  const res = await fetch(url, { headers: { "User-Agent": "northstar-momentum/1.0" } });
+  const res = await fetch(url, { headers: { "User-Agent": "northstar-momentum/1.0", Connection: "close" } });
   if (!res.ok) throw new Error(`coinbase ${symbol} HTTP ${res.status}`);
   const rows = await res.json();
   // Coinbase returns descending [time, low, high, open, close, volume].
@@ -194,6 +217,7 @@ async function getAccountAndPositions() {
       qty: Number(p.qty),
       qtyStr: String(p.qty),
       mark: Number(p.mark_price || 0),
+      avgCost: Number(p.avg_cost || 0),
     }));
   return { equity, positions };
 }
@@ -334,9 +358,10 @@ async function runCycle(state) {
     const p = posBySymbol[symbol];
     const sig = signals[symbol];
     if (!p || !sig || ordered.has(symbol)) continue;
-    const entry = state.entryPrice[symbol];
+    const entry = p.avgCost || state.entryPrice[symbol];
     if (!entry) continue;
-    const unrealized = sig.price / entry - 1;
+    // Venue mark vs venue avg cost: the same basis equity is scored on.
+    const unrealized = (p.mark || sig.price) / entry - 1;
     const peak = Math.max(state.peakUnrealized[symbol] ?? unrealized, unrealized);
     state.peakUnrealized[symbol] = peak;
     if (unrealized <= -0.0022) {
@@ -370,8 +395,8 @@ async function runCycle(state) {
         await buy(symbol, frac * equity,
           `momentum entry ${(frac * 100).toFixed(0)}% ret1h ${pct(sig.ret1h)} ret15m ${pct(sig.ret15m)} score ${pct(sig.score)}`);
       } else if (p && sig.strong && !state.addedTranche[symbol]) {
-        const entry = state.entryPrice[symbol];
-        const unrealized = entry ? sig.price / entry - 1 : 0;
+        const entry = p.avgCost || state.entryPrice[symbol];
+        const unrealized = entry ? (p.mark || sig.price) / entry - 1 : 0;
         if (unrealized > 0.0015) {
           if (await buy(symbol, 0.04 * equity, `pyramid winner +4% at ${pct(unrealized)}`)) {
             state.addedTranche[symbol] = true;
