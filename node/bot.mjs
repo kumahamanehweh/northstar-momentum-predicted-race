@@ -408,8 +408,11 @@ async function runCycle(state) {
 
   // --- Fallbacks when the basket is flat. ---
   const flatNow = !SYMBOLS.some((s) => posBySymbol[s]);
-  if (flatNow && !noNewEntries && msToEnd < 6 * 3600 * 1000 && state.fillsEst < 10 && !state.fallbackStage) {
-    if (await buy("BTC-USD", 1000, `fallback fills ${state.fillsEst}/10: round-trip buy leg`)) {
+  // Target 16 fills, not the bare 10: the bind order and any orders tagged
+  // with an earlier commit count as untagged, and >=80% must carry this
+  // commit's tag, so a margin above the floor protects the tagging gate.
+  if (flatNow && !noNewEntries && msToEnd < 8 * 3600 * 1000 && state.fillsEst < 16 && !state.fallbackStage) {
+    if (await buy("BTC-USD", 1000, `fallback fills ${state.fillsEst}/16: round-trip buy leg`)) {
       state.fallbackStage = "hold";
     }
   } else if (
