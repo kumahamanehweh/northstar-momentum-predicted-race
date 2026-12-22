@@ -15,7 +15,9 @@ and then stop trading rather than chase the leaderboard.
 ## Strategy
 
 Long-only basket over BTC-USD, ETH-USD and SOL-USD, driven by public
-Coinbase Exchange 5-minute candles. Per coin the bot computes 15m, 1h
+Kraken 5-minute candles (predicted.gg marks crypto spot on Kraken, so
+signals and stops read the same basis equity is scored on; Coinbase is
+only a fallback). Per coin the bot computes 15m, 1h
 and 4h returns plus EMA20; the momentum score is
 `0.5*ret1h + 0.3*ret15m + 0.2*ret4h`.
 
@@ -56,7 +58,7 @@ Optional environment: `PREDICTED_API_URL` / `CT_API_URL` (API base),
 `POLL_INTERVAL_SEC` (default 90), `BOT_STATE_FILE` (default
 `.bot-state.json` in the repo root), `RACE_END_ISO`, `SPLIT_ISO`.
 `DRY_RUN=1 ONCE=1 node node/bot.mjs` prints one decision cycle against
-live Coinbase prices without sending any order and without needing a
+live Kraken prices without sending any order and without needing a
 key. The API key is never logged.
 
 `node/bind.mjs` binds the agent to this entry: it places a tiny
