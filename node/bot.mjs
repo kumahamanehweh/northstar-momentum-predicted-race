@@ -75,14 +75,29 @@ function saveState(state) {
 }
 
 async function api(path, options = {}) {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${API_KEY}`,
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
-  });
+  // predicted.gg closes keep-alive sockets aggressively; a reused socket
+  // surfaces as "fetch failed" (UND_ERR_SOCKET). Force a fresh connection
+  // per call and retry transient socket failures. Order POSTs are safe to
+  // retry: client_order_id is idempotent on the venue.
+  let res = null;
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 3 && !res; attempt++) {
+    try {
+      res = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers: {
+          Authorization: `Bearer ${API_KEY}`,
+          "Content-Type": "application/json",
+          Connection: "close",
+          ...(options.headers || {}),
+        },
+      });
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 3) await sleep(1500 * attempt);
+    }
+  }
+  if (!res) throw lastErr || new Error(`${path} fetch failed`);
   if (res.status === 429) {
     const retryAfter = Number(res.headers.get("retry-after") || 30);
     const waitSec = Math.min(120, Math.max(1, Number.isFinite(retryAfter) ? retryAfter : 30));
